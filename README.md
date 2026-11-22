@@ -25,7 +25,8 @@ headings that never made it into the TOC fall back to a font-size heuristic.
 
 The default theme is CJK-friendly out of the box (serif body, sans headings,
 print-oriented tables and code blocks), and works equally well for plain
-Latin documents.
+Latin documents. LaTeX math and mermaid diagrams work out of the box too
+(see [Math and diagrams](#math-and-diagrams)).
 
 ## Install
 
@@ -121,15 +122,32 @@ section number, say), the second gets a `-2` suffix and a warning on stderr —
 a duplicated number degrades to a nudge instead of silently hijacking both
 TOC links.
 
+## Math and diagrams
+
+LaTeX math — `$E = mc^2$` inline, `$$...$$` display — is typeset by a bundled
+KaTeX, and ```` ```mermaid ```` fences are drawn by a bundled mermaid.js. Both
+are inlined into the generated HTML, so rendering stays fully offline, and
+both are pulled in only when the book actually uses them: a book without math
+or diagrams embeds neither bundle (beyond a ~2.3 KB readiness script).
+Relative image paths (`![](pic.png)`) are resolved
+against the chapter file and rewritten to absolute file URIs, so images
+survive the temp-directory hop. A literal dollar sign that math mode would
+swallow — a price range, say — escapes with a backslash (`\$5-\$10`). Math
+inside a heading renders in the chapter body; the TOC and the PDF outline
+omit it, which keeps bookmark matching exact. Version pins, licenses and
+payload checksums live in [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ## Dependencies and licensing
 
-mdoutline itself is MIT-licensed and contains no third-party code. It has four
-runtime dependencies, each pulled from PyPI at install time:
+mdoutline itself is MIT-licensed; its Python sources contain no third-party
+code, while generated documents may embed vendored web assets (see
+[THIRD_PARTY.md](THIRD_PARTY.md)). It has four runtime dependencies, each
+pulled from PyPI at install time:
 
 | Package | License | Role |
 |---|---|---|
 | markdown | BSD-3-Clause | Markdown -> HTML |
-| pymdown-extensions | MIT | `~~deletion~~` markup |
+| pymdown-extensions | MIT | `~~deletion~~` markup, math spans, mermaid fences |
 | playwright | Apache-2.0 | drives the Chromium print engine |
 | pymupdf | **AGPL-3.0** | reads TOC link annotations, writes the outline |
 

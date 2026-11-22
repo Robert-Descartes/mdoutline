@@ -87,3 +87,10 @@ pre code { background: none; padding: 0; font-size: 8.5pt; line-height: 1.55; }
 ul, ol { margin: 2mm 0 2.5mm; padding-left: 7mm; }
 li { margin: 1mm 0; }
 a { color: var(--accent); }
+
+/* ---------- math & diagrams (.chapter raises specificity above the later-injected KaTeX css) ---------- */
+.chapter .katex { font-size: 1.05em; }
+.chapter div.arithmatex, .chapter .katex-display { break-inside: avoid; }
+.chapter .katex-display { margin: 2.5mm 0; }
+pre.mermaid { background: none; border: none; padding: 2mm 0; text-align: center; }
+pre.mermaid svg { max-width: 100%; height: auto; }

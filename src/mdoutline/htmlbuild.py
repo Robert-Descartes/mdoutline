@@ -16,15 +16,38 @@ from pathlib import Path
 import markdown
 
 THEME_DIR = Path(__file__).parent / "theme"
+VENDOR_DIR = Path(__file__).parent / "assets" / "vendor"
+
+
+def _mermaid_fence(source, language, css_class, options, md, **kwargs):
+    """superfences custom fence: a ```mermaid block becomes a render target."""
+    return f'<pre class="mermaid">{_html.escape(source)}</pre>'
+
 
 _MD = markdown.Markdown(
-    extensions=["tables", "fenced_code", "sane_lists", "pymdownx.tilde"],
+    extensions=[
+        "tables",
+        "sane_lists",
+        "pymdownx.tilde",
+        "pymdownx.arithmatex",  # $..$ / $$..$$ -> .arithmatex spans for KaTeX
+        "pymdownx.superfences",  # fences + mermaid custom fence (replaces fenced_code)
+    ],
+    extension_configs={
+        "pymdownx.arithmatex": {"generic": True},
+        "pymdownx.superfences": {
+            "custom_fences": [
+                {"name": "mermaid", "class": "mermaid", "format": _mermaid_fence}
+            ]
+        },
+    },
     output_format="html5",
 )
 
 _num = re.compile(r"^\s*(\d+)(?:\.(\d+))?(?![\d.])")  # "7", "7.9" but not "7.9.1"
 _tag = re.compile(r"<(h1|h2)>(.*?)</\1>", re.DOTALL)
 _inline = re.compile(r"<[^>]+>")
+_img_src = re.compile(r"(<img\b[^>]*?\ssrc=)([\"'])([^\"']+)\2", re.IGNORECASE)
+_remote_src = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|#)")
 
 
 def slugify(title: str) -> str:
@@ -41,9 +64,36 @@ def slugify(title: str) -> str:
     return "".join(out).strip("-") or "h"
 
 
+_math_text = re.compile(r"\\[()\[\]].*?\\[()\]]", re.DOTALL)
+
+
 def strip_inline(text: str) -> str:
-    """Plain text of a rendered heading (drop <code> etc. tags)."""
-    return _inline.sub("", text).strip()
+    """Plain text of a rendered heading.
+
+    Tags are dropped and math payloads are omitted, so the TOC link text, the
+    heading id source and the outline title all derive from the same string
+    and bookmark matching stays exact.
+    """
+    return " ".join(_math_text.sub("", _inline.sub("", text)).split())
+
+
+def _abs_img_src(raw: str, base_dir: Path) -> str:
+    """Chapter-relative image src -> absolute file URI; remote srcs unchanged."""
+    from urllib.parse import unquote, urlsplit
+
+    decoded = _html.unescape(raw)
+    if re.match(r"^[A-Za-z]:[\\/]", decoded) or decoded.startswith("\\\\"):
+        # windows drive / UNC paths look like a "C:" scheme to the generic
+        # remote check but are local files
+        return Path(decoded).resolve().as_uri()
+    if decoded.startswith("#") or _remote_src.match(decoded):
+        return raw
+    # split BEFORE unquoting: a literal %23 inside a filename is a character,
+    # not a fragment separator; only the path component gets decoded
+    parts = urlsplit(decoded)
+    if parts.scheme or parts.netloc:
+        return raw
+    return (base_dir / unquote(parts.path)).resolve().as_uri()
 
 
 class _IdGen:
@@ -87,6 +137,20 @@ def render_chapters(src: Path):
 
         body = _tag.sub(add_ids, body)
 
+        # The html lands in a temp dir far from the chapters; rewrite relative
+        # image paths to absolute file URIs resolved against the chapter file.
+        # Best effort for raw-html <img>: only quoted src="..." forms are
+        # matched; markdown-generated images always use that form.
+        base_dir = path.parent
+
+        def _fix_img(m: re.Match) -> str:
+            uri = _abs_img_src(m.group(3), base_dir)
+            if uri == m.group(3):
+                return m.group(0)
+            return m.group(1) + m.group(2) + uri + m.group(2)
+
+        body = _img_src.sub(_fix_img, body)
+
         h1m = re.search(r"<h1[^>]*>(.*?)</h1>", body, re.DOTALL)
         title = strip_inline(h1m.group(1)) if h1m else path.stem
         cid = re.search(r'<h1[^>]*id="([^"]+)"', body).group(1) if h1m else ""
@@ -98,8 +162,132 @@ def render_chapters(src: Path):
     return chapters
 
 
+# ---- vendored math/diagram engines, inlined only when the book uses them ----
+
+# Readiness protocol: sets window.__mdoutlineDone after fonts, images, KaTeX
+# and mermaid have all finished, so render_pdf can wait for a fully laid-out
+# page instead of guessing a fixed delay.
+_BOOTSTRAP = r"""
+(function () {
+  window.__mdoutlineDone = false;
+  function fontsReady() {
+    return (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
+  }
+  function withTimeout(p, ms) {
+    return Promise.race([p, new Promise(function (res) { setTimeout(res, ms); })]);
+  }
+  function imgsReady() {
+    // each image gets its own 10 s cap: one hanging remote image must not
+    // stall the whole build for the full readiness timeout
+    return Promise.all(Array.prototype.map.call(document.images, function (im) {
+      if (im.complete) { return Promise.resolve(); }
+      var loaded = new Promise(function (res) { im.onload = res; im.onerror = res; });
+      return withTimeout(loaded, 10000);
+    }));
+  }
+  function mathRender() {
+    if (window.renderMathInElement) {
+      // the TOC and cover keep literal math text: the outline title and the
+      // TOC link text must stay byte-identical for exact bookmark matching
+      try {
+        renderMathInElement(document.body,
+                            { throwOnError: false, ignoredClasses: ['toc', 'cover'] });
+      } catch (e) {}
+    }
+  }
+  function mermaidFail(blocks, e) {
+    Array.prototype.forEach.call(blocks, function (el) {
+      el.textContent = 'mermaid render failed: ' + (e && e.message ? e.message : e);
+    });
+  }
+  function mermaidRender() {
+    // mermaid.init() (9.x) is async and returns a promise: the readiness
+    // protocol must wait for it, or big diagrams print half-drawn.
+    var blocks = document.querySelectorAll('pre.mermaid');
+    if (!window.mermaid || !blocks.length) { return Promise.resolve(); }
+    try {
+      window.mermaid.initialize({ startOnLoad: false, flowchart: { useMaxWidth: true } });
+      return Promise.resolve(window.mermaid.init(undefined, blocks))
+        .catch(function (e) { mermaidFail(blocks, e); });
+    } catch (e) {
+      mermaidFail(blocks, e);
+      return Promise.resolve();
+    }
+  }
+  function start() {
+    Promise.all([fontsReady(), imgsReady()])
+      .then(function () { mathRender(); return mermaidRender(); })
+      .then(fontsReady)
+      .then(function () { window.__mdoutlineDone = true; },
+            function () { window.__mdoutlineDone = true; });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start);
+  } else {
+    start();
+  }
+})();
+"""
+
+_vendor_cache: dict = {}
+
+
+def _vendor_text(rel: str) -> str:
+    key = ("text", rel)
+    if key not in _vendor_cache:
+        _vendor_cache[key] = (VENDOR_DIR / rel).read_text(encoding="utf-8")
+    return _vendor_cache[key]
+
+
+def _katex_css() -> str:
+    """katex.min.css with every woff2 font inlined as a base64 data URI."""
+    key = "katex-css"
+    if key not in _vendor_cache:
+        import base64
+
+        def _inline(m: re.Match) -> str:
+            data = (VENDOR_DIR / "katex" / "fonts" / m.group(1)).read_bytes()
+            return "url(data:font/woff2;base64," + base64.b64encode(data).decode("ascii") + ")"
+
+        css = re.sub(
+            r"url\(fonts/([A-Za-z0-9_.-]+\.woff2)\)", _inline, _vendor_text("katex/katex.min.css")
+        )
+        # Chromium targets only need the inlined woff2; drop the woff/ttf
+        # fallback src entries so no relative url(fonts/...) survives.
+        css = re.sub(r",\s*url\(fonts/[^)]+\)\s*format\(\"[^\"]+\"\)", "", css)
+        _vendor_cache[key] = css
+    return _vendor_cache[key]
+
+
+_script_close = re.compile(r"(</)(script|style)", re.IGNORECASE)
+
+
+def _inline_safe(text: str) -> str:
+    r"""Escape closing tags that would end their own inline <script>/<style>.
+
+    "\/" equals "/" inside JS strings/regexes and CSS url() tokens, so the
+    escaped forms keep the payload identical while the HTML parser sees no
+    premature closing tag.
+    """
+    text = _script_close.sub(r"\1\\/\2", text)
+    return text.replace("<!--", "<\\!--")
+
+
+def _head_extras(bodies: str) -> str:
+    """<style>/<script> tags for features this book actually uses; all offline."""
+    parts: list[str] = []
+    if 'class="arithmatex"' in bodies:
+        parts.append("<style>" + _inline_safe(_katex_css()) + "</style>")
+        parts.append("<script>" + _inline_safe(_vendor_text("katex/katex.min.js")) + "</script>")
+        parts.append("<script>" + _inline_safe(_vendor_text("katex/auto-render.min.js")) + "</script>")
+    if '<pre class="mermaid"' in bodies:
+        parts.append("<script>" + _inline_safe(_vendor_text("mermaid.min.js")) + "</script>")
+    parts.append("<script>" + _BOOTSTRAP + "</script>")
+    return "\n".join(parts)
+
+
 def _toc_html(chapters, toc_title: str) -> str:
-    parts = [f'<nav id="toc"><h1 class="toc-title">{_html.escape(toc_title)}</h1><ol class="toc-chapters">']
+    parts = [f'<nav id="toc" class="toc"><h1 class="toc-title">{_html.escape(toc_title)}</h1><ol class="toc-chapters">']
     for title, cid, subs, _ in chapters:
         parts.append(f'<li><a href="#{cid}">{_html.escape(title)}</a>')
         if subs:
@@ -139,12 +327,14 @@ def build_html(src: Path, out: Path, cfg) -> Path:
     css = (THEME_DIR / "default.css").read_text(encoding="utf-8")
     if cfg.css:
         css += "\n/* ---- user css ---- */\n" + Path(cfg.css).read_text(encoding="utf-8")
+    extras = _head_extras("".join(body for _, _, _, body in chapters))
     doc = f"""<!DOCTYPE html>
 <html lang="{_html.escape(cfg.lang)}">
 <head>
 <meta charset="utf-8">
 <title>{_html.escape(cfg.title)}</title>
 <style>{css}</style>
+{extras}
 </head>
 <body>
 {_cover_html(cfg)}
@@ -162,5 +352,5 @@ def headings_from_html(html_path: Path):
     text = html_path.read_text(encoding="utf-8")
     out = []
     for m in re.finditer(r"<(h1|h2)[^>]*id=[\"']([^\"']+)[\"'][^>]*>(.*?)</\1>", text, re.DOTALL):
-        out.append((1 if m.group(1) == "h1" else 2, _html.unescape(strip_inline(m.group(3)))))
+        out.append((1 if m.group(1) == "h1" else 2, strip_inline(m.group(3))))
     return out

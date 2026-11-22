@@ -21,4 +21,5 @@ instead of silently pointing both links at the first heading.
 
 ## 4.4 End
 
-That's the demo book. Toss `examples/demo/chapters` and write your own.
+The rest of the book exercises math and diagrams. Toss
+`examples/demo/chapters` and write your own.
