@@ -184,6 +184,26 @@ def check_heading_math(tmp: Path) -> None:
     print("PASS heading math keeps exact bookmark landing")
 
 
+def check_multih1_file(tmp: Path) -> None:
+    """A single file with several h1 headings yields a chapter per h1."""
+    import contextlib
+    import io
+
+    src = tmp / "multi.md"
+    src.write_text(
+        "# 1 First\n\ntext one\n\n## 1.1 Sub one\n\ntext\n\n"
+        "# 2 Second\n\ntext two\n\n## 2.1 Sub two\n\ntext\n",
+        encoding="utf-8")
+    pdf = tmp / "multi.pdf"
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = main([str(src), "-o", str(pdf)])
+    assert rc == 0, "multi-h1 file make exited nonzero"
+    stats = buf.getvalue()
+    assert "4 bookmarks (4 exact from TOC links)" in stats, stats.strip()
+    print("PASS multi-h1 single file (every h1 is a chapter, all exact)")
+
+
 def check_images(tmp: Path) -> None:
     """Relative image paths are rewritten to absolute file URIs and embedded."""
     import base64
@@ -226,6 +246,7 @@ def main_test() -> None:
         check_heading_math(tmp)
         check_e2e(tmp)
         check_single_file(tmp)
+        check_multih1_file(tmp)
         check_images(tmp)
     print("ALL TESTS PASSED")
 

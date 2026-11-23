@@ -114,11 +114,26 @@ class _IdGen:
         return hid
 
 
+_h1_start = re.compile(r"(?=<h1\b)")
+
+
+def _chapter_tuple(body_html: str, fallback_title: str):
+    """(title, id, [(sub_title, sub_id)], body_html) for one chapter block."""
+    h1m = re.search(r"<h1[^>]*>(.*?)</h1>", body_html, re.DOTALL)
+    title = strip_inline(h1m.group(1)) if h1m else fallback_title
+    cid = re.search(r'<h1[^>]*id="([^"]+)"', body_html).group(1) if h1m else ""
+    subs = [
+        (strip_inline(m.group(2)), m.group(1))
+        for m in re.finditer(r'<h2[^>]*id="([^"]+)">(.*?)</h2>', body_html, re.DOTALL)
+    ]
+    return title, cid, subs, body_html
+
+
 def render_chapters(src: Path):
     """[(h1_title, h1_id, [(h2_title, h2_id)], body_html)] in filename order.
 
     src is a directory of *.md chapters or a single markdown file; in the
-    latter case every h1 in the file acts as one chapter.
+    latter case every h1 in the file starts its own chapter, as documented.
     """
     files = [src] if src.is_file() else sorted(src.glob("*.md"))
     if not files:
@@ -151,14 +166,18 @@ def render_chapters(src: Path):
 
         body = _img_src.sub(_fix_img, body)
 
-        h1m = re.search(r"<h1[^>]*>(.*?)</h1>", body, re.DOTALL)
-        title = strip_inline(h1m.group(1)) if h1m else path.stem
-        cid = re.search(r'<h1[^>]*id="([^"]+)"', body).group(1) if h1m else ""
-        subs = [
-            (strip_inline(m.group(2)), m.group(1))
-            for m in re.finditer(r'<h2[^>]*id="([^"]+)">(.*?)</h2>', body, re.DOTALL)
-        ]
-        chapters.append((title, cid, subs, body))
+        if src.is_file():
+            # every h1 starts its own chapter; content before the first h1
+            # (if any) belongs to the first chapter that follows it
+            parts = [p for p in _h1_start.split(body) if p.strip()]
+            if len(parts) > 1 and "<h1" not in parts[0]:
+                parts[1] = parts[0] + parts[1]
+                parts = parts[1:]
+            chapters.extend(_chapter_tuple(p, path.stem) for p in parts)
+        else:
+            chapters.append(_chapter_tuple(body, path.stem))
+    if not chapters:
+        chapters.append(_chapter_tuple(body, files[0].stem))
     return chapters
 
 

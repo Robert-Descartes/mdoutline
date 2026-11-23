@@ -89,7 +89,7 @@ li { margin: 1mm 0; }
 a { color: var(--accent); }
 
 /* ---------- math & diagrams (.chapter raises specificity above the later-injected KaTeX css) ---------- */
-.chapter .katex { font-size: 1.05em; }
+.chapter .katex { font-size: 1.05em; font-family: var(--serif); }
 .chapter div.arithmatex, .chapter .katex-display { break-inside: avoid; }
 .chapter .katex-display { margin: 2.5mm 0; }
 pre.mermaid { background: none; border: none; padding: 2mm 0; text-align: center; }
