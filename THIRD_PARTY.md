@@ -43,3 +43,7 @@ conversion uses the PyPI packages latex2mathml (MIT) and mathml-to-omml (MIT),
 and `.docx` packaging uses python-docx (MIT) with its transitive dependency
 lxml (BSD-3-Clause); all are installed from PyPI at install time and are not
 part of the source tree.
+
+## Licensing notes
+
+mdoutline itself is MIT-licensed. Its runtime dependencies are installed from PyPI under their own licenses; the [README](README.md) lists them. PyMuPDF is AGPL-3.0 (Artifex offers a commercial license). Redistributing mdoutline bundled with its dependencies (container image, frozen application) is subject to PyMuPDF's AGPL terms, and network services built on such a bundle fall under AGPL's source-disclosure clause.

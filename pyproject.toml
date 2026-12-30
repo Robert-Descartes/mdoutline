@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mdoutline"
-version = "0.3.0"
+dynamic = ["version"]
 description = "Markdown (single file or chapter folders) to a print-quality PDF with cover, TOC, page headers/footers and exact outline bookmarks, or to a styled Word document"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -37,6 +37,14 @@ dependencies = [
 
 [project.scripts]
 mdoutline = "mdoutline.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Robert-Descartes/mdoutline"
+Repository = "https://github.com/Robert-Descartes/mdoutline"
+Issues = "https://github.com/Robert-Descartes/mdoutline/issues"
+
+[tool.hatch.version]
+path = "src/mdoutline/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mdoutline"]

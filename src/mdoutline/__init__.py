@@ -1,4 +1,4 @@
 # -*- coding: utf-8 -*-
-"""mdoutline: Markdown chapters -> one PDF with cover, TOC and exact outline bookmarks."""
+"""mdoutline: Markdown chapters -> a print PDF or a styled Word document."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
