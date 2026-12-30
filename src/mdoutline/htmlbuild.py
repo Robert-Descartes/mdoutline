@@ -77,23 +77,33 @@ def strip_inline(text: str) -> str:
     return " ".join(_math_text.sub("", _inline.sub("", text)).split())
 
 
-def _abs_img_src(raw: str, base_dir: Path) -> str:
-    """Chapter-relative image src -> absolute file URI; remote srcs unchanged."""
+def resolve_local_image(raw: str, base_dir: Path) -> Path | None:
+    """Resolve a chapter-relative image src to a local Path.
+
+    Returns None for remote URLs, anchors and non-file schemes, which the
+    HTML path leaves to the browser and the Word path handles separately.
+    """
     from urllib.parse import unquote, urlsplit
 
     decoded = _html.unescape(raw)
     if re.match(r"^[A-Za-z]:[\\/]", decoded) or decoded.startswith("\\\\"):
         # windows drive / UNC paths look like a "C:" scheme to the generic
         # remote check but are local files
-        return Path(decoded).resolve().as_uri()
+        return Path(decoded).resolve()
     if decoded.startswith("#") or _remote_src.match(decoded):
-        return raw
+        return None
     # split BEFORE unquoting: a literal %23 inside a filename is a character,
     # not a fragment separator; only the path component gets decoded
     parts = urlsplit(decoded)
     if parts.scheme or parts.netloc:
-        return raw
-    return (base_dir / unquote(parts.path)).resolve().as_uri()
+        return None
+    return (base_dir / unquote(parts.path)).resolve()
+
+
+def _abs_img_src(raw: str, base_dir: Path) -> str:
+    """Chapter-relative image src -> absolute file URI; remote srcs unchanged."""
+    local = resolve_local_image(raw, base_dir)
+    return local.as_uri() if local is not None else raw
 
 
 class _IdGen:
@@ -117,8 +127,8 @@ class _IdGen:
 _h1_start = re.compile(r"(?=<h1\b)")
 
 
-def _chapter_tuple(body_html: str, fallback_title: str):
-    """(title, id, [(sub_title, sub_id)], body_html) for one chapter block."""
+def _chapter_tuple(body_html: str, fallback_title: str, base_dir: Path):
+    """(title, id, [(sub_title, sub_id)], body_html, base_dir) for one chapter."""
     h1m = re.search(r"<h1[^>]*>(.*?)</h1>", body_html, re.DOTALL)
     title = strip_inline(h1m.group(1)) if h1m else fallback_title
     cid = re.search(r'<h1[^>]*id="([^"]+)"', body_html).group(1) if h1m else ""
@@ -126,14 +136,17 @@ def _chapter_tuple(body_html: str, fallback_title: str):
         (strip_inline(m.group(2)), m.group(1))
         for m in re.finditer(r'<h2[^>]*id="([^"]+)">(.*?)</h2>', body_html, re.DOTALL)
     ]
-    return title, cid, subs, body_html
+    return title, cid, subs, body_html, base_dir
 
 
-def render_chapters(src: Path):
-    """[(h1_title, h1_id, [(h2_title, h2_id)], body_html)] in filename order.
+def render_chapters(src: Path, image_uris: bool = True):
+    """[(h1_title, h1_id, [(h2_title, h2_id)], body_html, base_dir)] in filename order.
 
     src is a directory of *.md chapters or a single markdown file; in the
     latter case every h1 in the file starts its own chapter, as documented.
+    With image_uris=True relative image srcs are rewritten to absolute file
+    URIs for the HTML output; with False they stay as written and base_dir
+    lets another backend (Word) resolve them against the chapter file.
     """
     files = [src] if src.is_file() else sorted(src.glob("*.md"))
     if not files:
@@ -158,13 +171,14 @@ def render_chapters(src: Path):
         # matched; markdown-generated images always use that form.
         base_dir = path.parent
 
-        def _fix_img(m: re.Match) -> str:
-            uri = _abs_img_src(m.group(3), base_dir)
-            if uri == m.group(3):
-                return m.group(0)
-            return m.group(1) + m.group(2) + uri + m.group(2)
+        if image_uris:
+            def _fix_img(m: re.Match) -> str:
+                uri = _abs_img_src(m.group(3), base_dir)
+                if uri == m.group(3):
+                    return m.group(0)
+                return m.group(1) + m.group(2) + uri + m.group(2)
 
-        body = _img_src.sub(_fix_img, body)
+            body = _img_src.sub(_fix_img, body)
 
         if src.is_file():
             # every h1 starts its own chapter; content before the first h1
@@ -173,11 +187,11 @@ def render_chapters(src: Path):
             if len(parts) > 1 and "<h1" not in parts[0]:
                 parts[1] = parts[0] + parts[1]
                 parts = parts[1:]
-            chapters.extend(_chapter_tuple(p, path.stem) for p in parts)
+            chapters.extend(_chapter_tuple(p, path.stem, base_dir) for p in parts)
         else:
-            chapters.append(_chapter_tuple(body, path.stem))
+            chapters.append(_chapter_tuple(body, path.stem, base_dir))
     if not chapters:
-        chapters.append(_chapter_tuple(body, files[0].stem))
+        chapters.append(_chapter_tuple(body, files[0].stem, files[0].parent))
     return chapters
 
 
@@ -307,7 +321,7 @@ def _head_extras(bodies: str) -> str:
 
 def _toc_html(chapters, toc_title: str) -> str:
     parts = [f'<nav id="toc" class="toc"><h1 class="toc-title">{_html.escape(toc_title)}</h1><ol class="toc-chapters">']
-    for title, cid, subs, _ in chapters:
+    for title, cid, subs, _, _ in chapters:
         parts.append(f'<li><a href="#{cid}">{_html.escape(title)}</a>')
         if subs:
             parts.append('<ul class="toc-sub">')
@@ -346,7 +360,7 @@ def build_html(src: Path, out: Path, cfg) -> Path:
     css = (THEME_DIR / "default.css").read_text(encoding="utf-8")
     if cfg.css:
         css += "\n/* ---- user css ---- */\n" + Path(cfg.css).read_text(encoding="utf-8")
-    extras = _head_extras("".join(body for _, _, _, body in chapters))
+    extras = _head_extras("".join(body for _, _, _, body, _ in chapters))
     doc = f"""<!DOCTYPE html>
 <html lang="{_html.escape(cfg.lang)}">
 <head>
@@ -358,7 +372,7 @@ def build_html(src: Path, out: Path, cfg) -> Path:
 <body>
 {_cover_html(cfg)}
 {_toc_html(chapters, cfg.toc_title)}
-{chr(10).join(f'<section class="chapter">{body}</section>' for _, _, _, body in chapters)}
+    {chr(10).join(f'<section class="chapter">{body}</section>' for _, _, _, body, _ in chapters)}
 </body>
 </html>
 """

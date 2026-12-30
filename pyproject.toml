@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "mdoutline"
 version = "0.3.0"
-description = "Markdown (single file or chapter folders) to a print-quality PDF with cover, TOC, page headers/footers and exact outline bookmarks"
+description = "Markdown (single file or chapter folders) to a print-quality PDF with cover, TOC, page headers/footers and exact outline bookmarks, or to a styled Word document"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -29,6 +29,9 @@ dependencies = [
     "pymdown-extensions>=10.0",
     "pymupdf>=1.24",
     "playwright>=1.40",
+    "python-docx>=1.1",
+    "latex2mathml>=3.0",
+    "mathml-to-omml>=1.0",
     "tomli; python_version < '3.11'",
 ]
 

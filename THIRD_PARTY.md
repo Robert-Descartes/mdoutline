@@ -31,3 +31,15 @@ honor the embedded components' own licenses as declared there.
 
 Upgrade policy: one pinned version per mdoutline release; refresh the files,
 the bundled license texts and this table in the same commit.
+
+## Word export
+
+No new third-party code or assets are vendored for the Word export. The two
+built-in themes are original OOXML style definitions (see
+`src/mdoutline/docx_theme.py`); no third-party CSS, templates or font files are
+copied or embedded — Word uses fonts installed on the reader's machine. The
+mermaid bundle listed above is reused to rasterize diagrams to PNG. Formula
+conversion uses the PyPI packages latex2mathml (MIT) and mathml-to-omml (MIT),
+and `.docx` packaging uses python-docx (MIT) with its transitive dependency
+lxml (BSD-3-Clause); all are installed from PyPI at install time and are not
+part of the source tree.

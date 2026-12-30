@@ -9,7 +9,8 @@ from pathlib import Path
 
 from . import __version__
 from .bookmarks import add_bookmarks
-from .config import fill_defaults, load_config
+from .config import fill_defaults, load_config, load_docx_config
+from .docxbuild import build_docx
 from .htmlbuild import build_html, headings_from_html
 from .render import render_pdf
 
@@ -94,7 +95,20 @@ def _cmd_bookmarks(args) -> int:
     return 0
 
 
-_SUBCOMMANDS = ("make", "build", "render", "bookmarks")
+def _cmd_docx(args) -> int:
+    src, book_dir, default_out = _prepare(args.src)
+    config_arg = args.config and Path(args.config)
+    cfg = fill_defaults(load_config(book_dir, config_arg),
+                        default_out.with_suffix(""))
+    docx_cfg = load_docx_config(book_dir, config_arg)
+    out = Path(args.out).resolve() if args.out else default_out.with_suffix(".docx")
+    stats = build_docx(src, out, cfg, docx_cfg)
+    print(f"mdoutline: docx written -> {out} ({stats['equations']} equations, "
+          f"{stats['images']} images, {stats['mermaid']} mermaid)")
+    return 0
+
+
+_SUBCOMMANDS = ("make", "build", "render", "bookmarks", "docx")
 
 
 def main(argv=None) -> int:
@@ -108,7 +122,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="mdoutline",
         description="Markdown file or chapter directory -> one PDF with cover, "
-                    "TOC and exact outline bookmarks.",
+                    "TOC and exact outline bookmarks, or one styled Word document.",
     )
     ap.add_argument("--version", action="version", version=f"mdoutline {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -137,6 +151,12 @@ def main(argv=None) -> int:
     p.add_argument("pdf")
     p.add_argument("--html", required=True, help="generated html (heading source)")
     p.set_defaults(fn=_cmd_bookmarks)
+
+    p = sub.add_parser("docx", help="markdown file or chapters -> styled Word document")
+    p.add_argument("src", help="markdown file, or directory of *.md chapters (book.toml optional)")
+    p.add_argument("-o", "--out", help="output docx path (default: <src-name>.docx next to src)")
+    p.add_argument("--config", help="path to book.toml (default: <src>/book.toml)")
+    p.set_defaults(fn=_cmd_docx)
 
     args = ap.parse_args(argv)
     return args.fn(args)
